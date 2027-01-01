@@ -503,7 +503,10 @@ const scenarios = {
       await p.settle();
       p.you.close();
       await settle();
-      return { waits: p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms), hidden: p.$('you').hidden };
+      const hidden = p.$('you').hidden;
+      // The next frame, where the slide starts.
+      p.timers.filter((t) => t.on && !t.ms).forEach((t) => { t.on = false; t.fn(); });
+      return { waits: p.timers.filter((t) => t.on && t.ms > 0).map((t) => t.ms), hidden };
     };
     return { full: await ms(false), calm: await ms(true) };
   },

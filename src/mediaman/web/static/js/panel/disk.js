@@ -43,7 +43,7 @@
     last: part('last'), disks: part('disks'), lines: part('lines'), form: part('keep'),
     field: part('field'), save: part('save'), would: part('would'), keepRow: part('keep-row'),
     onlyOn: part('only-on'), limitRow: part('limit-row'), enough: part('enough'), perm: part('perm'),
-    more: part('more'), add: part('add-disk'),
+    more: part('more'), add: part('add-disk'), way: part('way'),
   };
 
   var values = null; // the settings as saved
@@ -330,6 +330,8 @@
 
   /* ── The disks ── */
 
+  function speedLine(d) { return d && d.state !== 'gone' && el('span', 'dk-speed', MM.panel.disks.speed(d)); }
+
   function diskCard(disk) {
     var lostDisk = disk.readable === false;
     var was = lostDisk && MM.panel.disks.last(disk);
@@ -343,7 +345,7 @@
     var bar = lostDisk ? el('span', 'dk-bar is-lost', null, { role: 'img', 'aria-label': 'Can’t be read' })
       : MM.panel.disks.bar(disk);
     return el('div', 'dk-disk' + (lostDisk ? ' is-lost' : ''), [
-      el('span', 'dk-disk__l', [el('b', null, disk.path), el('span', 'dk-av', av)]),
+      el('span', 'dk-disk__l', [el('b', null, disk.path), el('span', 'dk-av', av), speedLine(MM.panel.disks.listed(disk.id))]),
       bar,
       was && el('p', 'dk-was', size(was.available_bytes) + ' was available of ' + size(was.total_bytes)),
       trouble && (trouble.case === 'full' || trouble.case === 'off') && el('p', 'dk-was', trouble.text),
@@ -454,7 +456,7 @@
       : figures.total_bytes ? MM.panel.disks.bar(figures) : null;
     var bad = d.errors && !d.emptying && d.state !== 'empty';
     return link('dk-disk' + (away || unreadable ? ' is-lost' : '') + (bad ? ' is-bad' : ''), 'storage/disk/' + d.id, [
-      el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')])]),
+      el('span', 'dk-disk__l', [el('b', null, d.name), el('span', 'dk-av', [av, icon('i-chevron-right')]), speedLine(d)]),
       bar,
       line && el('p', 'dk-was', line),
     ], { 'data-k': 'disk ' + d.id });
@@ -489,12 +491,11 @@
     var adding = (pool && pool.adding) || [];
     var setting = adding.map(function (a) { return a.id; });
     var idle = function (d) { return setting.indexOf(d.id) === -1; };
-    var mark = JSON.stringify([many() && pool, adding, disks(), on(), new Date().toDateString()]);
+    var mark = JSON.stringify([pool, adding, disks(), on(), new Date().toDateString()]);
     if (mark === disksMark) return;
     disksMark = mark;
     if (many()) {
-      // Largest first.
-      cards = pool.disks.filter(idle).filter(hasCard).sort(function (a, b) { return (b.size || b.total) - (a.size || a.total) || a.name.localeCompare(b.name); })
+      cards = pool.disks.filter(idle).filter(hasCard).sort(MM.panel.disks.order)
         .map(listedCard);
     } else {
       var rank = function (d) { var k = MM.panel.disks.kinds(d); return k.length ? ['movie', 'tv', 'anime'].indexOf(k[0]) : 3; };
@@ -504,6 +505,9 @@
         .sort(function (a, b) { return rank(a) - rank(b); }).map(diskCard);
     }
     MM.panel.disks.redraw(view.disks, cards.concat(adding.map(setupCard)), 'a');
+    var way = many() ? MM.panel.disks.way() : '';
+    set(view.way, way);
+    view.way.hidden = !way;
     page.querySelector('[data-dk="making"]').hidden = !cards.length && !adding.length;
   }
 

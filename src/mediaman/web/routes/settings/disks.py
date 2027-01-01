@@ -308,6 +308,9 @@ def _disk(
         "free": figures["free_bytes"] if figures else 0,
         "by_kind": _by_kind(figures),
         "holds": _kinds_held(conn, disk),
+        # Bytes a second, and when that was measured; none of a disk that is yet to be.
+        "speed": disk.speed,
+        "measured_at": row["measured_at"],
         "shared": disk.shared,
         "can_share": (
             in_use
@@ -363,18 +366,40 @@ def _being_set_up(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return found
 
 
+def _kept_first(
+    tiers: list[list[places.Disk]], listed: list[places.Disk], told: list[dict[str, Any]]
+) -> bool:
+    """Whether a disk kept to its own libraries takes new titles before the first tier does."""
+    from mediaman.domain.disks import rules
+
+    if not tiers:
+        return False
+    kept = [
+        disk
+        for disk, said in zip(listed, told, strict=True)
+        if not disk.shared and said["state"] in ("ok", "moving") and not said["errors"]
+    ]
+    fastest = rules.by_speed([*(d for tier in tiers for d in tier), *kept])[0]
+    return any(d in kept for d in fastest)
+
+
 @router.get("")
 def list_disks(request: Request, username: str = Depends(get_current_admin)) -> JSONResponse:
+    from mediaman.domain.disks import moves
     from mediaman.domain.engine.library import places
 
     conn = get_db()
     listed = places.disks(conn, *_LISTED)
     figures = _figures(request, username) if listed else {}
     disks = [_disk(conn, d, listed, figures.get(d.id)) for d in listed]
+    tiers = moves.tiers(conn)
     return respond_ok(
         {
             "shared": places.is_shared(conn),
             "disks": disks,
+            # The way titles go as they age: the disks' ids, those of one tier together.
+            "tiers": [[d.id for d in tier] for tier in tiers],
+            "kept_first": _kept_first(tiers, listed, disks),
             "delete_line": _delete_line([f for d in disks for f in d["no_leave"]]),
             "adding": _being_set_up(conn),
         }

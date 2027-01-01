@@ -4,10 +4,13 @@
 const { world, run } = require('./panel_shared_world.js');
 
 /* *answers* are given one after another, the last over again. */
-function page(answers) {
+function page(answers, pool = null) {
   let n = 0;
   const w = world({
-    routes: (method, url) => (url === '/api/dashboard/stats' ? answers[Math.min(n++, answers.length - 1)] : null),
+    routes: (method, url) => {
+      if (url === '/api/disks') return pool;
+      return url === '/api/dashboard/stats' ? answers[Math.min(n++, answers.length - 1)] : null;
+    },
     scripts: ['panel/save.js', 'panel/disks.js'],
   });
   w.disks = w.ctx.MM.panel.disks;
@@ -80,6 +83,18 @@ const scenarios = {
     await w.advance();
     const disk = w.disks.data().storage.disks[0];
     return { last: w.disks.last(disk), readable: disk.readable, never: w.disks.last({ folders: ['/elsewhere'] }) };
+  },
+
+  async speeds({ figures }) {
+    const w = page([{ fail: 500 }]);
+    return figures.map((speed) => w.disks.speed({ speed }).replace(/\u00a0/g, ' '));
+  },
+
+  // The sentence over the cards, by the list of disks.
+  async way(pool) {
+    const w = page([{ fail: 500 }], pool);
+    await w.read();
+    return w.disks.way();
   },
 
   async sizes({ bytes }) {

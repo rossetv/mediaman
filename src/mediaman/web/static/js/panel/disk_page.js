@@ -80,6 +80,28 @@
     ]);
   }
 
+  // "today at 04:40", "yesterday at 04:12", "on 8 December".
+  function at(iso) {
+    var said = since(iso);
+    return /^\d+:/.test(said) ? 'today at ' + said : /^\d/.test(said) ? 'on ' + said : said;
+  }
+
+  // What the disk's speed means for the titles, where there are faster or slower ones beside it.
+  function place(d) {
+    var tiers = MM.panel.disks.pool().tiers || [];
+    var step = tiers.findIndex(function (ids) { return ids.indexOf(d.id) !== -1; });
+    if (tiers.length < 2 || step === -1) return '';
+    if (!d.speed) return 'Until it is measured, it counts as the slowest.';
+    // Not so where a disk kept to its own libraries takes them before this one.
+    if (!step) return MM.panel.disks.pool().kept_first ? '' : 'New titles go here first.';
+    return 'Titles untouched longest move here from faster disks.';
+  }
+
+  function speedRow(d) {
+    var sub = [d.speed && d.measured_at && 'Last measured ' + at(d.measured_at) + '.', place(d)].filter(Boolean).join(' ');
+    return row('Speed', sub, el('span', 'dk-av', MM.panel.disks.speed(d)));
+  }
+
   function group(kids) { return el('div', 'gl-group', kids.filter(Boolean)); }
 
   function lostBar(label) { return el('span', 'dk-bar is-lost', null, { role: 'img', 'aria-label': label }); }
@@ -236,7 +258,7 @@
     var move = row('Moving its titles to the other disks',
       size(e.moved) + ' of ' + size(e.of) + ' moved. You get a message when you can unplug it.', keepUsing());
     var waits = e.silent && el('p', 'gl-note gl-amber', 'Plex isn’t answering, so nothing moves just now. It goes on by itself.');
-    return [head(d, found), barFor(found), group([move, el('div', 'dk-go-bar', bar)]), waits].concat(leftLines(d), refusedLine());
+    return [head(d, found), barFor(found), group([move, el('div', 'dk-go-bar', bar), speedRow(d)]), waits].concat(leftLines(d), refusedLine());
   }
 
   function empty(d) {
@@ -270,7 +292,7 @@
       lead(d.name, 'Away since ' + since(d.away.since), true),
       lostBar('Away'),
       was && el('p', 'gl-note', was),
-      !ask && d.away.can_go && group([row('This disk is gone for good', 'If it broke or will never be plugged in again.',
+      group([speedRow(d), !ask && d.away.can_go && row('This disk is gone for good', 'If it broke or will never be plugged in again.',
         press('Gone for good', 'gone', function (b) { MM.panel.diskActions.gone(d, b); }))]),
       refusedLine(),
     ];
@@ -303,7 +325,7 @@
       press('Stop using it', 'stop', function (b) { MM.panel.diskActions.stop(d, b); }));
     var ready = found.for_new_bytes && el('p', 'gl-note', 'Keeps up to ' + size(found.for_new_bytes) +
       ' free for new titles. Older ones move to slower disks.');
-    return [head(d, found), barFor(found), group([share, nameRow(d), stop]), ready, refusedLine()];
+    return [head(d, found), barFor(found), group([speedRow(d), share, nameRow(d), stop]), ready, refusedLine()];
   }
 
   function body() {
@@ -328,7 +350,9 @@
   function draw(anyway) {
     if (id === null) return;
     var d = listed();
-    var next = JSON.stringify([id, d, d && figures(d), d && reading(d), read, failed, refused]);
+    // Another disk's speed changes where this one stands, and midnight what "today" means.
+    var next = JSON.stringify([id, d, d && figures(d), d && reading(d), d && place(d), read, failed, refused,
+      new Date().toDateString()]);
     if (!anyway && next === mark) return;
     mark = next;
     MM.panel.disks.redraw(root, body(), 'button');

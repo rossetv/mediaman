@@ -51,6 +51,8 @@
 #you .dk-disk::after { content: ""; position: absolute; inset: 0; padding: 1px; border-radius: inherit; background: linear-gradient(170deg, var(--lit), var(--rim) 38%, var(--rim) 72%, rgb(255 255 255 / .15)); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); pointer-events: none; }
 #you .dk-disk__l { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: calc(15rem / 17); }
 #you .dk-disk__l b { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+#you .dk-speed { flex: 1 0 100%; font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
+#you .dk-way { margin: -4px 0 14px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; text-wrap: pretty; }
 #you .dk-av { font-size: calc(14rem / 17); color: var(--t2); font-variant-numeric: tabular-nums; }
 #you .dk-disk.is-lost .dk-av, #you .dk-disk.is-lost .dk-was { color: var(--amber-text); }
 #you .dk-page .dk-bar { display: flex; height: 10px; margin-top: 12px; border-radius: 6px; overflow: hidden; background: rgb(255 255 255 / .09); }
