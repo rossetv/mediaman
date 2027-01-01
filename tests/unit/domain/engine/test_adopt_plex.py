@@ -1965,13 +1965,13 @@ def test_a_new_show_in_a_tracked_shows_folder_is_left_out(conn, libs):
     assert _reason(summary) == [("Example Show", "mediaman has another title in its folder")]
 
 
-def test_a_tracked_show_takes_no_file_on_record_for_another_and_wants_none_of_it(conn, libs):
+def test_a_tracked_show_takes_no_file_on_record_for_another_and_wants_what_it_did(conn, libs):
     _tv(conn, libs)
     adopt_from_plex(conn, _show_plex(), FakeTmdb(series=_info()), now=NOW)
     held = _on_record(conn)
     root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
     other = store.add_series(
-        conn, tmdb_id=8, title="Other Name", now=NOW, root_folder_id=root, path="Example Show"
+        conn, tmdb_id=8, title="Other Name", now=NOW, root_folder_id=root, path="Other Name"
     )
     for number in (1, 2):
         store.add_episode(conn, other, 1, number, air_date_utc=GONE)
@@ -1980,17 +1980,80 @@ def test_a_tracked_show_takes_no_file_on_record_for_another_and_wants_none_of_it
     adopt_from_plex(conn, plex, FakeTmdb(series=_info()), now=NOW)
 
     assert _on_record(conn) == held
-    assert [e["monitored"] for e in store.list_episodes(conn, other)] == [0, 0]
+    assert [e["monitored"] for e in store.list_episodes(conn, other)] == [1, 1]
 
 
-def test_a_tracked_film_takes_no_file_on_record_for_another_and_is_wanted_no_more(conn, libs):
+def test_a_film_asked_for_stays_so_when_plex_takes_a_namesakes_file_for_it(conn, libs):
     libs()
     adopt_from_plex(conn, FakePlex(movies=[_movie()]), None, now=NOW)
     held = _on_record(conn)
     root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
-    store.add_movie(conn, tmdb_id=51, title="Other Name", now=NOW, root_folder_id=root)
+    store.add_movie(conn, tmdb_id=51, title="Example Film", now=NOW, root_folder_id=root)
+    grab = _grab(conn, movie_id=2)
 
-    adopt_from_plex(conn, FakePlex(movies=[_movie(title="Other Name", tmdb=51)]), None, now=NOW)
+    adopt_from_plex(conn, FakePlex(movies=[_movie(tmdb=51)]), None, now=NOW)
 
     assert _on_record(conn) == held
-    assert wanted.wanted_movies(conn, below_cutoff) == []
+    assert [m["tmdb_id"] for m in wanted.wanted_movies(conn, below_cutoff)] == [51]
+    state_of = conn.execute("SELECT state FROM engine_grabs WHERE id = ?", (grab,)).fetchone()
+    assert state_of[0] == "downloading"
+
+
+def test_a_new_show_is_adopted_without_a_stray_file_on_record_for_another(conn, libs):
+    _tv(conn, libs)
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    other = store.add_series(
+        conn, tmdb_id=5, title="Other Name", now=NOW, root_folder_id=root, path="Other Name"
+    )
+    slot = store.add_episode(conn, other, 1, 1, monitored=0)
+    store.add_episode_file(conn, slot, "stray.S01E02.720p.mkv", NOW)
+    conn.commit()
+    plex = FakePlex(
+        seasons=[_season(1, [(1, EP1), (2, "/media/tv/Other Name/stray.S01E02.720p.mkv")])]
+    )
+
+    adopt_from_plex(conn, plex, FakeTmdb(series=_info()), now=NOW)
+
+    assert _shows(conn) == [("Other Name", 1), ("Example Show", 1)]
+    assert [r["episode_number"] for r in wanted.wanted_episodes(conn, below_cutoff)] == [3]
+
+
+def test_a_new_show_in_a_tracked_shows_folder_is_left_out_though_some_files_are_not_on_record(
+    conn, libs
+):
+    _tv(conn, libs)
+    adopt_from_plex(
+        conn, FakePlex(seasons=[_season(1, [(1, EP1)])]), FakeTmdb(series=_info()), now=NOW
+    )
+    held = _on_record(conn)
+
+    summary = adopt_from_plex(
+        conn,
+        FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)], tmdb=8, show="Other Name")]),
+        FakeTmdb(series=_info()),
+        now=NOW,
+    )
+
+    assert _shows(conn) == [("Example Show", 1)]
+    assert _on_record(conn) == held
+    assert [title for title, _ in _reason(summary)] == ["Other Name"]
+
+
+def test_a_film_recorded_for_another_while_tmdb_is_asked_is_not_recorded_again(conn, libs):
+    root = libs()
+    path = _movie()["file_path"]
+    folder, name = path.removeprefix("/media/movies/").split("/")
+
+    class Meanwhile(FakeTmdb):
+        """Another title gets the file while TMDB answers."""
+
+        def movie(self, tmdb_id):
+            movie = store.add_movie(
+                conn, tmdb_id=5, title="Other Name", now=NOW, root_folder_id=root, path=folder
+            )
+            store.add_movie_file(conn, movie, name, NOW)
+            conn.commit()
+
+    adopt_from_plex(conn, FakePlex(movies=[_movie()]), Meanwhile(), now=NOW)
+
+    assert [p for _, _, p in _on_record(conn)] == [path]

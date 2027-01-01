@@ -1257,3 +1257,38 @@ def test_nothing_more_is_sought_of_what_a_disk_brought_until_it_is_asked_for(
 
     # The film and the episode that is here for a better copy, and the one that is not.
     assert _sought(conn) == (1, 2)
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_a_title_that_left_the_library_stays_gone_when_the_file_is_anothers(
+    conn, garage, plex, show_tmdb, kind
+):
+    _in_use(conn, garage, plex)
+    gone = {"title": "Old Harbour", "now": NOW.isoformat(), "tmdb_id": 900}
+    theirs = {"title": "Orbit Seven", "now": NOW.isoformat(), "tmdb_id": 9, "path": "Orbit Seven"}
+    if kind == "movie":
+        root = _root(conn, f"{garage}/films")
+        other = store.add_movie(conn, root_folder_id=root, monitored=0, **theirs)
+        store.add_movie_file(conn, other, "Orbit Seven.mkv", NOW.isoformat(), size_bytes=4)
+        store.add_movie(conn, root_folder_id=root, **gone)
+        conn.execute(
+            "UPDATE engine_movies SET evicted_at = ? WHERE tmdb_id = 900", (NOW.isoformat(),)
+        )
+        _film(plex, 900, [f"{garage}/films/Orbit Seven/Orbit Seven.mkv"])
+    else:
+        root = _root(conn, f"{garage}/tv")
+        other = store.add_series(conn, root_folder_id=root, **theirs)
+        slot = store.add_episode(conn, other, 1, 1, monitored=0)
+        store.add_episode_file(conn, slot, "S01E01.mkv", NOW.isoformat(), size_bytes=4)
+        series = store.add_series(conn, root_folder_id=root, path="Old Harbour", **gone)
+        store.add_episode(conn, series, 1, 1, air_date_utc=NOW.isoformat())
+        wanted._evict_season(conn, series, 1, NOW.isoformat(), None)
+        _season(plex, [[f"{garage}/tv/Orbit Seven/S01E01.mkv"]])
+        plex.seasons[0]["tmdb_id"] = 900
+    conn.commit()
+
+    adding.carry_on(conn, plex, None, now=NOW + timedelta(minutes=1))
+
+    table = "engine_movies" if kind == "movie" else "engine_seasons"
+    assert conn.execute(f"SELECT COUNT(evicted_at) FROM {table}").fetchone()[0] == 1
+    assert _sought(conn) == (0, 0)

@@ -1207,15 +1207,22 @@ def _record(
 def _no_longer_evicted(
     conn: sqlite3.Connection, found: _OnDisk, movies: list[Any], seasons: list[Any]
 ) -> list[tuple[int, int]]:
-    """A film or season that left the library and has a file here has not left it after all.
-    Returns the seasons, as (series id, number): nothing of those is wanted yet."""
+    """A film or season that left the library and has a file here has not left it after all: a
+    file that is not on record for another title, as Plex may name one by two ids. Returns the
+    seasons, as (series id, number): nothing of those is wanted yet."""
+    from mediaman.domain.engine import adopt_plex
     from mediaman.domain.engine.library import parted
 
     held = [("movie", item["tmdb_id"], None, item) for item in movies]
     held += [("episode", s["tmdb_id"], s["season_number"], s) for s in seasons]
     back = []
     for kind, tmdb_id, season, item in held:
-        if not any(_is_whole(found.here(f["path"]), f["size"]) for f in item["tracked_files"]):
+        whole = {
+            path
+            for f in item["tracked_files"]
+            if _is_whole(path := found.here(f["path"]), f["size"])
+        }
+        if not whole:
             continue
         if kind == "movie":
             row = conn.execute(
@@ -1230,7 +1237,11 @@ def _no_longer_evicted(
                 " WHERE s.tmdb_id = ? AND n.season_number = ?",
                 (tmdb_id, season),
             ).fetchone()
-        if row is not None and row["evicted_at"] is not None:
+        if (
+            row is not None
+            and row["evicted_at"] is not None
+            and whole - adopt_plex.on_record_for_another(conn, whole, kind, row["title"])
+        ):
             with write_transaction(conn):
                 parted._unmark(conn, kind, row, row["evicted_at"])
             if kind == "episode":

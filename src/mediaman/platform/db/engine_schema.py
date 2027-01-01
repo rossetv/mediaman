@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS engine_episode_files (
     folder TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_root ON engine_episode_files(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_episode_files_name ON engine_episode_files(relative_path);
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_series_id
     ON engine_episode_files(series_id);
 CREATE INDEX IF NOT EXISTS idx_engine_episode_files_grab
@@ -342,6 +343,7 @@ CREATE TABLE IF NOT EXISTS engine_movie_files (
     folder TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_root ON engine_movie_files(root_folder_id);
+CREATE INDEX IF NOT EXISTS idx_engine_movie_files_name ON engine_movie_files(relative_path);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_movie_id ON engine_movie_files(movie_id);
 CREATE INDEX IF NOT EXISTS idx_engine_movie_files_grab
     ON engine_movie_files(imported_from_grab_id);
